@@ -1,0 +1,30 @@
+{
+  "UserConfig": {
+    "NamespaceConfig": [
+      {
+        "Type": "EventHub",
+        "Name": "emulatorNs1",
+        "Entities": [
+          {
+            "Name": "documents",
+            "PartitionCount": "8",
+            "ConsumerGroups": [
+              { "Name": "fifo-lane" },
+              { "Name": "fair-lane" }
+            ]
+          },
+          {
+            "Name": "documents-storage",
+            "PartitionCount": "4",
+            "ConsumerGroups": [
+              { "Name": "storage-lane" }
+            ]
+          }
+        ]
+      }
+    ],
+    "LoggingConfig": {
+      "Type": "File"
+    }
+  }
+}

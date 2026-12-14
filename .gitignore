@@ -1,0 +1,11 @@
+bin/
+obj/
+.run/
+.env
+*.env
+node_modules/
+volumes/
+.DS_Store
+.vs/
+.idea/
+*.user

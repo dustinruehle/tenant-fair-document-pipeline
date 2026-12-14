@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tenant-fair document pipeline</title>
+<style>
+  :root {
+    --paper: #F6F4FA; --card: #FFFFFF; --ink: #1C1526; --muted: #5E5670; --line: #DDD7E8;
+    --indigo: #4C2889; --indigo-soft: #ECE6F6; --coral: #E2664A; --coral-soft: #FBE9E4;
+    --green: #3B8C6E; --empty: #EEEBF3; --fifo: #6B6380;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--paper); color: var(--ink); }
+  body { font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; }
+  a { color: var(--indigo); font-weight: 650; }
+  header { display: flex; align-items: center; gap: 24px; padding: 10px 24px 8px; border-bottom: 2px solid var(--line); background: var(--card); }
+  header h1 { margin: 0; font-size: 24px; letter-spacing: -0.01em; }
+  header .through { margin: 2px 0 0; color: var(--muted); font-size: 15px; max-width: 900px; }
+  header .conn { margin-left: auto; text-align: right; font-size: 14px; color: var(--muted); line-height: 1.5; white-space: nowrap; }
+  header .conn b { color: var(--ink); }
+  .status-line { padding: 5px 24px; font-size: 15px; color: var(--muted); min-height: 30px; border-bottom: 1px solid var(--line); }
+  .status-line b { color: var(--ink); }
+  .status-line.err { color: var(--coral); font-weight: 650; }
+  .wrap { display: grid; grid-template-columns: minmax(0, 30fr) minmax(0, 70fr); gap: 16px; padding: 12px 24px 24px; }
+  button { font: inherit; font-size: 14.5px; font-weight: 650; border-radius: 8px; padding: 4px 12px; cursor: pointer; border: 2px solid var(--indigo); background: var(--indigo); color: #fff; white-space: nowrap; }
+  button.secondary { background: var(--card); color: var(--indigo); }
+  button:disabled { background: var(--empty); border-color: var(--line); color: #8A829A; cursor: not-allowed; }
+
+  /* Scene rail */
+  .rail { display: flex; flex-direction: column; gap: 8px; }
+  .scn { background: var(--card); border: 2px solid var(--line); border-radius: 10px; padding: 8px 12px 9px; }
+  .scn.active { border-color: var(--indigo); box-shadow: inset 6px 0 0 var(--indigo); }
+  .scn h3 { margin: 0 0 4px; font-size: 17px; display: flex; gap: 10px; align-items: center; }
+  .scn h3 .n { display: inline-flex; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: #fff; font-size: 15px; align-items: center; justify-content: center; flex: none; }
+  .scn.active h3 .n { background: var(--indigo); }
+  .scn h3 button { margin-left: auto; }
+  .scn dl { margin: 0; display: grid; grid-template-columns: 62px 1fr; gap: 1px 8px; font-size: 14px; line-height: 1.32; }
+  .scn dt { color: var(--muted); font-weight: 650; }
+  .scn dd { margin: 0; }
+  .scn dt.ans { color: var(--indigo); }
+  .scn dd.now { font-weight: 650; }
+  .arch img { width: 100%; max-width: 1000px; display: block; margin: 0 auto; }
+  .arch .cap { font-size: 13.5px; color: var(--muted); padding: 6px 4px 0; text-align: center; }
+
+  /* Main */
+  .main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .panel { background: var(--card); border: 2px solid var(--line); border-radius: 10px; padding: 10px 16px 12px; min-width: 0; }
+  .panel h2 { margin: 0 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); display: flex; gap: 10px; align-items: baseline; }
+  .panel h2 .src { text-transform: none; letter-spacing: 0; font-weight: 500; margin-left: auto; font-size: 13.5px; }
+  .empty { color: var(--muted); font-size: 15px; }
+  .runbar { display: flex; gap: 14px; align-items: baseline; font-size: 14.5px; color: var(--muted); flex-wrap: wrap; }
+  .runbar b { color: var(--ink); }
+
+  /* Lanes */
+  .lanes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .lane { border-radius: 10px; padding: 10px 14px 12px; border: 3px solid var(--fifo); background: #F3F1F6; min-width: 0; }
+  .lane.fair { border-color: var(--indigo); background: var(--indigo-soft); }
+  .lane.offline { border-color: var(--coral); background: var(--coral-soft); }
+  .lane .lh { display: flex; align-items: center; gap: 10px; }
+  .lane .lh .name { font-size: 20px; font-weight: 800; letter-spacing: .06em; }
+  .lane.fair .lh .name { color: var(--indigo); }
+  .lane .lsub { font-size: 13.5px; color: var(--muted); margin-top: 1px; }
+  .badge { margin-left: auto; font-size: 14px; font-weight: 800; letter-spacing: .08em; border-radius: 999px; padding: 2px 12px; background: var(--green); color: #fff; }
+  .badge.off { background: var(--coral); }
+  .offline-msg { display: none; margin-top: 6px; font-size: 15px; font-weight: 700; color: var(--coral); }
+  .lane.offline .offline-msg { display: block; }
+  .lane.offline .detail { opacity: .35; }
+  .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 10px; margin-top: 8px; }
+  .fact .v { font-size: 28px; font-weight: 800; line-height: 1.1; }
+  .lane.fair .fact .v.key { color: var(--indigo); }
+  .fact .k { font-size: 13.5px; color: var(--muted); line-height: 1.25; }
+  .tenants { margin-top: 8px; display: grid; grid-template-columns: 82px 1fr 92px; gap: 3px 8px; align-items: center; font-size: 14px; }
+  .tbar { height: 14px; border-radius: 4px; background: var(--card); border: 1px solid var(--line); overflow: hidden; display: flex; }
+  .tbar .done { background: var(--green); height: 100%; }
+  .tbar .busy { background: #B7A9D6; height: 100%; }
+  .tenants .num { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tenants .tn.big { font-weight: 700; }
+  .chart { margin-top: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px 2px; }
+  .chart svg { width: 100%; height: 150px; display: block; }
+  .chart .cap { font-size: 13px; color: var(--muted); padding: 0 4px 3px; }
+  .lfoot { margin-top: 6px; font-size: 13.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 14px; }
+  .lfoot b { color: var(--ink); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13.5px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
+
+  /* Results row */
+  .results { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 12px; }
+  .tile { display: flex; align-items: baseline; gap: 10px; margin: 2px 0 6px; }
+  .tile .v { font-size: 34px; font-weight: 800; color: var(--indigo); line-height: 1.05; white-space: nowrap; }
+  .tile .k { font-size: 14.5px; font-weight: 650; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; color: var(--muted); font-size: 13px; font-weight: 650; border-bottom: 2px solid var(--line); padding: 2px 5px; }
+  td { padding: 3px 5px; border-bottom: 1px solid var(--line); vertical-align: top; font-variant-numeric: tabular-nums; }
+  td.r, th.r { text-align: right; }
+  .note { font-size: 13.5px; color: var(--muted); margin-top: 6px; line-height: 1.35; }
+  .pill { display: inline-block; font-size: 13px; font-weight: 700; border-radius: 999px; padding: 0 8px; border: 1.5px solid var(--muted); color: var(--muted); white-space: nowrap; }
+  .pill.ok { border-color: var(--green); color: var(--green); }
+  .pill.wait { border-color: var(--indigo); color: var(--indigo); }
+  .eq { font-size: 15px; margin: 4px 0; }
+  .eq b { font-size: 22px; }
+  td .db { display: block; font-size: 12.5px; color: var(--muted); }
+  .sub2 { font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; margin: 8px 0 2px; }
+  .log { font-size: 13px; color: var(--muted); max-height: 92px; overflow: auto; margin-top: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Tenant-fair document pipeline</h1>
+    <p class="through">The design, running: the Event Hubs consumer starts one Workflow per document. Both lanes get the same events, Worker code and capacity; only the fair lane has Task Queue Fairness, keyed by tenant.</p>
+  </div>
+  <div class="conn">
+    <div><span id="c-target">Temporal</span> <b class="mono" id="c-addr">connecting</b></div>
+    <div id="c-tq">Task Queue <b class="mono">documents</b> in every Namespace</div>
+    <div><a id="c-ui" href="#" target="_blank" rel="noopener">Open the Temporal UI</a>
+      <button class="secondary" id="btn-reset" title="Terminates running Workflows, clears the demo metrics and document bodies">Reset demo</button></div>
+  </div>
+</header>
+<div class="status-line" id="status">Loading state.</div>
+
+<div class="wrap">
+  <section class="rail">
+    <div class="scn" id="s1">
+      <h3><span class="n">1</span><span>Bulk upload</span><button data-scene="1">Start</button></h3>
+      <dl>
+        <dt>Does</dt><dd id="s1-does">One tenant uploads a large batch at once. Five small tenants send one document every few seconds. Both lanes get every event.</dd>
+        <dt>Watch</dt><dd>Small-tenant wait. FIFO lane: they queue behind the bulk upload. Fair lane: they start within seconds and finish while the bulk upload is still running.</dd>
+        <dt class="ans">Answers</dt><dd>You don't need tenant queues outside Temporal. Events are partitioned by document id; the fairness key on each Workflow does the rest.</dd>
+        <dt>Now</dt><dd class="now" id="s1-now"></dd>
+      </dl>
+    </div>
+    <div class="scn" id="s2">
+      <h3><span class="n">2</span><span>Storage</span><button data-scene="2">Start</button></h3>
+      <dl>
+        <dt>Does</dt><dd id="s2-does">Runs a batch in a Namespace with a 1 hour Retention Period. Measures every table before and after.</dd>
+        <dt>Watch</dt><dd id="s2-watch">Bytes per closed Workflow by table, events per Workflow, and the retention table: each batch's rows are deleted about 1 hour after close.</dd>
+        <dt class="ans">Answers</dt><dd>Storage is a base size per Workflow, plus a small amount per Activity, plus payload bytes. It levels off after one Retention Period. Run this scene alone.</dd>
+        <dt>Now</dt><dd class="now" id="s2-now"></dd>
+      </dl>
+    </div>
+    <div class="scn" id="s3">
+      <h3><span class="n">3</span><span>Kill the Worker</span><button data-scene="3">Start</button></h3>
+      <dl>
+        <dt>Does</dt><dd id="s3-does">Runs a batch. At 25% done, stops the fair-lane Worker with SIGTERM, waits, then starts a new Worker process.</dd>
+        <dt>Watch</dt><dd>The fair lane goes OFFLINE; its Workflows wait in the Temporal Service. After the restart: Blob reads equal documents, one each.</dd>
+        <dt class="ans">Answers</dt><dd>A new Worker replays Workflow code from history. It doesn't rerun completed Activities, so the loop reuses the small subset and never reads the Blob again.</dd>
+        <dt>Now</dt><dd class="now" id="s3-now"></dd>
+      </dl>
+    </div>
+    <div class="scn" id="s4">
+      <h3><span class="n">4</span><span>Redeliver</span><button data-scene="4">Start</button></h3>
+      <dl>
+        <dt>Does</dt><dd id="s4-does">Runs a batch. While part of it is running, deletes the consumer's checkpoints and restarts it, so every event in the hub arrives again.</dd>
+        <dt>Watch</dt><dd>Redelivered events split into still running (UseExisting returns the same run) and closed (RejectDuplicate). New Workflows: 0.</dd>
+        <dt class="ans">Answers</dt><dd>The Workflow ID <span class="mono">document/{tenant}/{document}</span> makes at-least-once delivery safe. Checkpoint after the start succeeds.</dd>
+        <dt>Now</dt><dd class="now" id="s4-now"></dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="main">
+    <div class="panel">
+      <h2>Current run <span class="src" id="run-src"></span></h2>
+      <div class="runbar" id="runbar"><span class="empty">No run yet. Start scene 1.</span></div>
+      <div class="log" id="log"></div>
+    </div>
+
+    <div class="lanes">
+      <div class="lane fifo" id="lane-fifo"></div>
+      <div class="lane fair" id="lane-fair"></div>
+    </div>
+
+    <div class="results">
+      <div class="panel" id="p-storage"><h2>Storage <span class="src">scene 2</span></h2><div id="storage"></div></div>
+      <div class="panel" id="p-kill"><h2>Kill the Worker <span class="src">scene 3</span></h2><div id="kill"></div></div>
+      <div class="panel" id="p-redeliver"><h2>Redeliver <span class="src">scene 4</span></h2><div id="redeliver"></div></div>
+    </div>
+
+    <div class="panel arch">
+      <h2>Architecture <span class="src">your systems left, Temporal right</span></h2>
+      <img src="/architecture.svg" alt="Architecture: your systems and Workers on the left, the Temporal Service on the right">
+      <div class="cap">The numbers follow one document: the body goes to Blob storage, the event to Event Hubs, the consumer starts one Workflow, Workers poll for tasks and read the body once.</div>
+    </div>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmt = n => (n == null ? "-" : Number(n).toLocaleString("en-US"));
+const sec = n => (n == null ? "-" : (n < 10 ? n.toFixed(1) : Math.round(n).toString()) + " s");
+const kb = n => (n == null ? "-" : (n / 1024).toFixed(1) + " KB");
+const mb = n => (n == null ? "-" : (n / 1048576).toFixed(0) + " MB");
+const time = t => (t ? new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "-");
+const hm = t => (t ? new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "-");
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let S = null;
+
+async function post(url) {
+  const r = await fetch(url, { method: "POST" });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) { const st = $("status"); st.textContent = body.error || ("Request failed: " + r.status); st.className = "status-line err"; }
+  poll();
+}
+document.querySelectorAll("button[data-scene]").forEach(b => b.onclick = () => post("/api/scene/" + b.dataset.scene));
+$("btn-reset").onclick = () => post("/api/reset");
+
+const cloud = () => S.config.target === "cloud";
+const laneCfg = key => (S.config.lanes && S.config.lanes[key]) || { filter: "" };
+const withFilter = (q, key) => { const f = laneCfg(key).filter; return f ? (q ? q + " AND " + f : f) : q; };
+function uiLink(ns, query, label) {
+  let u = S.config.ui + "/namespaces/" + ns + "/workflows";
+  if (query) u += "?query=" + encodeURIComponent(query);
+  return `<a href="${u}" target="_blank" rel="noopener">${label}</a>`;
+}
+function wfLink(ns, id, label) {
+  return `<a href="${S.config.ui}/namespaces/${ns}/workflows/${encodeURIComponent(id)}" target="_blank" rel="noopener">${label}</a>`;
+}
+
+function renderHeader() {
+  const c = S.config, sc = S.scene;
+  $("c-addr").textContent = c.temporal;
+  if (cloud()) {
+    const L = c.lanes, ns = L.fair.namespace;
+    $("c-target").textContent = "Temporal Cloud";
+    $("c-tq").innerHTML = `Task Queues <b class="mono">${esc(L.fifo.task_queue)}</b>, <b class="mono">${esc(L.fair.task_queue)}</b>, <b class="mono">${esc(L.storage.task_queue)}</b> in Namespace <b class="mono">${esc(L.fair.namespace_label)}</b>`;
+    $("c-ui").href = c.ui + "/namespaces/" + ns + "/workflows?query=" + encodeURIComponent("WorkflowId STARTS_WITH 'tfdp-'");
+    $("s2-watch").textContent = "Event History size in bytes and events per closed Workflow, as Temporal Cloud reports them. Bytes per table and retention deletes are self-hosted only.";
+  } else {
+    $("c-target").textContent = "Temporal";
+    $("c-ui").href = c.ui;
+  }
+  const st = $("status");
+  st.className = "status-line";
+  if (sc.running) st.innerHTML = `<b>Scene ${sc.scene}, ${esc(sc.title)}:</b> ${esc(sc.phase)}`;
+  else if (sc.scene || sc.title) st.innerHTML = `<b>${sc.scene ? "Scene " + sc.scene + ", " : ""}${esc(sc.title)} finished.</b> ${esc(sc.phase)}`;
+  else st.textContent = "Ready. Pick a scene on the left.";
+  $("s1-does").textContent = `${c.big_tenant} uploads ${fmt(c.bulk_docs)} documents (${c.body_kb} KB each, in Blob) at once. Five small tenants send one every ${c.trickle_every} s for ${c.trickle_seconds} s. Both lanes get every event.`;
+  $("s2-does").textContent = cloud()
+    ? `Runs ${fmt(c.storage_docs)} documents on Task Queue ${c.lanes.storage.task_queue}. Reads each Workflow's Event History size and length from Temporal Cloud.`
+    : `Runs ${fmt(c.storage_docs)} documents in ${c.retention_namespace} (Retention Period 1 hour). Measures every table before and after.`;
+  $("s3-does").textContent = `Runs ${fmt(c.kill_docs)} documents. At 25% done on the fair lane, stops its Worker with SIGTERM, waits, then starts a new Worker process.`;
+  $("s4-does").textContent = `Runs ${fmt(c.redeliver_docs)} documents. While part of them still run, deletes the consumer's checkpoints and restarts it, so every event in the hub arrives again.`;
+  for (let n = 1; n <= 4; n++) {
+    const card = $("s" + n), btn = card.querySelector("button");
+    card.classList.toggle("active", sc.running && sc.scene === n);
+    btn.disabled = sc.running;
+    let now = "Ready.";
+    if (sc.running && sc.scene === n) now = "Running. " + sc.phase;
+    else if (sc.running) now = `Wait: scene ${sc.scene} is running.`;
+    else if (S.results[n]) now = "Done at " + time(S.results[n].at) + ". Run again any time.";
+    $("s" + n + "-now").textContent = now;
+  }
+  $("btn-reset").disabled = false;
+  $("log").innerHTML = (sc.log || []).slice(-4).map(esc).join("<br>");
+}
+
+function renderRun() {
+  const r = S.run;
+  if (!r) { $("runbar").innerHTML = '<span class="empty">No run yet. Start scene 1.</span>'; $("run-src").textContent = ""; return; }
+  $("run-src").textContent = "run " + r.run_id;
+  $("runbar").innerHTML = `<span><b>${esc(r.label)}</b></span><span>${fmt(r.published)} documents published, started ${time(r.started_at)}</span>`;
+}
+
+function proc(name) { return S.processes[name] || null; }
+
+function laneHtml(key) {
+  const c = S.config, L = S.lanes[key], fair = key === "fair";
+  const ns = fair ? c.fair_namespace : c.fifo_namespace, lc = laneCfg(key);
+  const w = proc("worker-" + key), ing = proc("ingest-" + key);
+  const online = w && w.online;
+  const title = fair ? "FAIR LANE" : "FIFO LANE";
+  const sub = cloud()
+    ? (fair ? `Task Queue <span class="mono">${esc(lc.task_queue)}</span>: fairness key = tenant id` : `Task Queue <span class="mono">${esc(lc.task_queue)}</span>: no fairness key, one FIFO backlog`)
+    : (fair ? `Namespace <span class="mono">${ns}</span>: fairness on, key = tenant id` : `Namespace <span class="mono">${ns}</span>: fairness off (default)`);
+  let h = `<div class="lh"><span class="name">${title}</span><span class="badge ${online ? "" : "off"}">${online ? "WORKER ONLINE" : "WORKER OFFLINE"}</span></div>
+    <div class="lsub">${sub}. ${c.activity_slots} Activity slots. ${uiLink(ns, withFilter("", key), "Workflows in the UI")}</div>`;
+  if (!L) return h + `<div class="detail"><p class="empty">No run yet.</p></div>`;
+  const inflight = L.tenants.reduce((a, t) => a + t.started - t.completed, 0);
+  h += `<div class="offline-msg">Worker offline since ${time(w && w.last_seen)}. ${fmt(inflight)} Workflows wait in the Temporal Service; nothing is lost.</div>`;
+  const bulk = S.run && S.run.scene === 1;
+  const done = L.tenants.reduce((a, t) => a + t.completed, 0), total = L.tenants.reduce((a, t) => a + t.published, 0);
+  h += `<div class="detail"><div class="facts">` + (bulk ? `
+      <div class="fact"><div class="v key">${sec(L.small.p50)}</div><div class="k">small tenants: wait for first step, p50</div></div>
+      <div class="fact"><div class="v key">${sec(L.small.p95)}</div><div class="k">small tenants: wait for first step, p95</div></div>
+      <div class="fact"><div class="v key">${sec(L.small_finish.p50)}</div><div class="k">small tenants: time to finish, p50</div></div>` : `
+      <div class="fact"><div class="v key">${fmt(done)}</div><div class="k">documents done of ${fmt(total)}</div></div>
+      <div class="fact"><div class="v key">${fmt(inflight)}</div><div class="k">in progress</div></div>
+      <div class="fact"><div class="v key">${fmt(L.reads.reads)}</div><div class="k">Blob reads</div></div>`) + `
+    </div>`;
+  h += `<div class="tenants">`;
+  for (const t of L.tenants) {
+    const pd = t.published ? 100 * t.completed / t.published : 0, pb = t.published ? 100 * (t.started - t.completed) / t.published : 0;
+    const big = t.tenant === c.big_tenant;
+    h += `<span class="tn ${big ? "big" : ""}">${uiLink(ns, withFilter(`${c.tenant_attribute || "TenantId"}="${t.tenant}"`, key), t.tenant)}</span>
+      <div class="tbar" title="${t.completed} done, ${t.started - t.completed} in progress, ${t.published} published"><div class="done" style="width:${pd}%"></div><div class="busy" style="width:${pb}%"></div></div>
+      <span class="num">${fmt(t.completed)} / ${fmt(t.published)}</span>`;
+  }
+  h += `</div>`;
+  if (bulk) h += `<div class="chart"><svg id="chart-${key}" viewBox="0 0 460 150" preserveAspectRatio="none"></svg>
+    <div class="cap">Each dot is one small-tenant document: when it was published (across) and how long it waited for its first step (up). Hollow: still waiting. Same scale on both lanes.</div></div>`;
+  h += `<div class="lfoot">
+      <span>Consumer: <b>${fmt(L.ingest.received)}</b> events, <b>${fmt(L.ingest.started)}</b> started, <b>${fmt(L.ingest.duplicates)}</b> duplicates, lag <b>${fmt(ing ? ing.lag : null)}</b></span>
+      <span>Blob reads: <b>${fmt(L.reads.reads)}</b> for <b>${fmt(L.reads.docs_read)}</b> documents</span>
+      <span><b>${L.docs_per_second.toFixed(1)}</b> documents per second</span>
+      <span>${fmt(inflight)} in progress</span>
+      ${L.last_small ? `<span>${wfLink(ns, L.last_small.workflow_id, "Latest small-tenant Workflow")}</span>` : ""}
+    </div></div>`;
+  return h;
+}
+
+function drawChart(key, ymax, xmax) {
+  const L = S.lanes[key], svg = $("chart-" + key);
+  if (!L || !svg) return;
+  const W = 460, H = 150, l = 34, r = 8, t = 8, b = 20;
+  const x = v => l + (W - l - r) * v / xmax, y = v => H - b - (H - t - b) * Math.min(v, ymax) / ymax;
+  const color = key === "fair" ? "#4C2889" : "#6B6380";
+  let g = "";
+  const ticks = [0, ymax / 2, ymax];
+  for (const tv of ticks) g += `<line x1="${l}" x2="${W - r}" y1="${y(tv)}" y2="${y(tv)}" stroke="#DDD7E8" stroke-width="1"/><text x="${l - 4}" y="${y(tv) + 4}" font-size="11" fill="#5E5670" text-anchor="end">${Math.round(tv)} s</text>`;
+  g += `<text x="${W - r}" y="${H - 5}" font-size="11" fill="#5E5670" text-anchor="end">${Math.round(xmax)} s after the run started</text>`;
+  g += `<text x="${l}" y="${H - 5}" font-size="11" fill="#5E5670">0</text>`;
+  for (const p of L.points) {
+    g += p.started ? `<circle cx="${x(p.t)}" cy="${y(p.w)}" r="3" fill="${color}"/>`
+                   : `<circle cx="${x(p.t)}" cy="${y(p.w)}" r="3" fill="none" stroke="${color}" stroke-width="1.5"/>`;
+  }
+  svg.innerHTML = g;
+}
+
+function renderLanes() {
+  for (const key of ["fifo", "fair"]) {
+    const el = $("lane-" + key), w = proc("worker-" + key);
+    el.className = "lane " + key + (w && !w.online ? " offline" : "");
+    el.innerHTML = laneHtml(key);
+  }
+  const pts = ["fifo", "fair"].flatMap(k => (S.lanes[k] ? S.lanes[k].points : []));
+  const ymax = Math.max(10, ...pts.map(p => p.w)) * 1.05;
+  const xmax = Math.max(10, ...pts.map(p => p.t)) * 1.02;
+  drawChart("fifo", ymax, xmax);
+  drawChart("fair", ymax, xmax);
+}
+
+function renderStorageCloud() {
+  const res = S.results["2"] && S.results["2"].result;
+  let h = "";
+  if (!res) h += `<p class="empty">Run scene 2 to read Event History size per closed Workflow.</p>`;
+  else {
+    h += `<div class="tile"><span class="v">${kb(res.history_bytes_per_workflow)}</span><span class="k">Event History per closed Workflow<br><span class="note">${fmt(res.n)} Workflows, ${res.activities} Activities, ${Math.round(res.events_per_workflow)} events each</span></span></div>`;
+    h += `<table>
+      <tr><td>Event History bytes, min to max</td><td class="r">${kb(res.history_bytes_min)} to ${kb(res.history_bytes_max)}</td></tr>
+      <tr><td>Workflows read with DescribeWorkflowExecution</td><td class="r">${fmt(res.described)} of ${fmt(res.n)}</td></tr>
+    </table>`;
+    h += `<div class="note">Events grow by 6 per Activity: 5 + 6 &times; ${res.activities} = ${5 + 6 * res.activities}.</div>`;
+  }
+  h += `<div class="sub2">Self-hosted only</div>`;
+  h += `<div class="note">Bytes per table, database sizes and retention deletes need database access, so they show on the local target only. On Temporal Cloud, closed Workflows stay for the Namespace's Retention Period.</div>`;
+  $("storage").innerHTML = h;
+}
+
+function renderStorage() {
+  if (cloud()) return renderStorageCloud();
+  const st = S.storage, res = S.results["2"] && S.results["2"].result;
+  let h = "";
+  if (!res) h += `<p class="empty">Run scene 2 to measure bytes per closed Workflow.</p>`;
+  else {
+    const live = res.live || {};
+    h += `<div class="tile"><span class="v">${kb(res.bytes_per_workflow)}</span><span class="k">disk growth per closed Workflow<br><span class="note">${fmt(res.n)} Workflows, ${res.activities} Activities, ${Math.round(res.events_per_workflow)} events each</span></span></div>`;
+    h += `<table><tr><th>Table</th><th class="r">bytes per Workflow</th></tr>`;
+    for (const t of res.tables.slice(0, 5)) {
+      const [db, table] = t.table.split(".");
+      h += `<tr><td><span class="mono">${esc(table)}</span><span class="db">${esc(db)} database</span></td><td class="r">${fmt(t.bytes)}</td></tr>`;
+    }
+    h += `</table>`;
+    if (res.live) h += `<div class="note">Live row bytes per Workflow: history ${kb(live.history_bytes)} in ${live.history_rows} rows, mutable state ${kb(live.executions_bytes)}, Visibility row ${kb(live.visibility_row_bytes)} plus entries in its ${live.visibility_indexes} indexes.</div>`;
+    h += `<div class="note">Events grow by 6 per Activity: 5 + 6 &times; ${res.activities} = ${5 + 6 * res.activities}. On a fresh database, growth is about 42 KB base + 1.6 KB per Activity + payload bytes. After earlier runs, new rows reuse freed space, so growth is lower.</div>`;
+  }
+  h += `<div class="sub2">Retention, ${esc(S.config.retention_namespace)}</div>`;
+  if (!st.batches.length) h += `<p class="empty">No batches yet.</p>`;
+  else {
+    h += `<table><tr><th>Batch</th><th>Closed</th><th class="r">Rows left</th><th>Status</th></tr>`;
+    for (const b of st.batches) {
+      const left = b.executions_rows + b.visibility_rows;
+      let pill = `<span class="pill wait">deleted after ${hm(b.due_at)}</span>`;
+      if (!b.closed_at) pill = `<span class="pill">running</span>`;
+      else if (left === 0) pill = `<span class="pill ok">deleted</span>`;
+      else if (new Date(b.due_at) < new Date(S.now)) pill = `<span class="pill wait">deleting</span>`;
+      h += `<tr><td class="mono">${esc(b.batch)}</td><td>${hm(b.closed_at)}</td><td class="r">${fmt(left)}/${fmt(2 * b.n)}</td><td>${pill}</td></tr>`;
+    }
+    h += `</table>`;
+  }
+  h += `<div class="note">Rows left counts mutable state plus Visibility rows. Open ${fmt(st.open)}, closed ${fmt(st.closed)} in this Namespace. Database sizes: temporal ${mb(st.temporal_db)}, temporal_visibility ${mb(st.visibility_db)}.</div>`;
+  $("storage").innerHTML = h;
+}
+
+function renderKill() {
+  const res = S.results["3"] && S.results["3"].result, w = proc("worker-fair");
+  let h = "";
+  const live = S.scene.running && S.scene.scene === 3 && S.lanes.fair;
+  if (live) {
+    const L = S.lanes.fair, done = L.tenants.reduce((a, t) => a + t.completed, 0);
+    h += `<div class="eq">Fair lane now: <b>${fmt(L.reads.reads)}</b> Blob reads, <b>${fmt(done)}</b> documents done.</div>`;
+    h += `<div class="note">Worker ${w && w.online ? "online, pid " + w.pid + ", " + fmt(w.replays) + " Workflows replayed by this process" : "offline"}.</div>`;
+  }
+  if (!res) h += live ? "" : `<p class="empty">Run scene 3 to stop the fair-lane Worker mid-run.</p>`;
+  else {
+    const f = res.fair;
+    h += `<div class="tile"><span class="v">${fmt(f.reads)}</span><span class="k">Blob reads for ${fmt(f.completed)} documents<br><span class="note">${fmt(f.docs_read_more_than_once)} documents read more than once</span></span></div>`;
+    h += `<table>
+      <tr><td>Workflows past the Blob read when the Worker stopped</td><td class="r">${fmt(res.in_progress_past_read_at_stop)}</td></tr>
+      <tr><td>Workflows replayed by the new Worker</td><td class="r">${fmt(res.replayed_by_new_worker)}</td></tr>
+      <tr><td>Extraction passes, all on the small subset</td><td class="r">${fmt(f.extraction_passes)}</td></tr>
+      <tr><td>Retried Blob reads</td><td class="r">${fmt(f.retried_reads)}</td></tr>
+      <tr><td>FIFO lane, no restart: reads for documents</td><td class="r">${fmt(res.fifo.reads)} for ${fmt(res.fifo.completed)}</td></tr>
+    </table>`;
+    h += `<div class="note">Worker stopped at ${time(res.stopped_at)} with SIGTERM: running Activities finish (up to 15 s), then the process exits. Replay rebuilds each Workflow from its Event History; completed Activities return their recorded results.</div>`;
+  }
+  $("kill").innerHTML = h;
+}
+
+function renderRedeliver() {
+  const res = S.results["4"] && S.results["4"].result;
+  let h = "";
+  if (!res) h += `<p class="empty">Run scene 4 to deliver every event again.</p>`;
+  else {
+    h += `<div class="tile"><span class="v">${fmt(res.fair.new_workflows + res.fifo.new_workflows)}</span><span class="k">new Workflows from ${fmt(res.fair.redelivered + res.fifo.redelivered)} redelivered events</span></div>`;
+    h += `<table><tr><th></th><th class="r">FIFO lane</th><th class="r">Fair lane</th></tr>
+      <tr><td>Events delivered again</td><td class="r">${fmt(res.fifo.redelivered)}</td><td class="r">${fmt(res.fair.redelivered)}</td></tr>
+      <tr><td>Still running: UseExisting</td><td class="r">${fmt(res.fifo.already_running)}</td><td class="r">${fmt(res.fair.already_running)}</td></tr>
+      <tr><td>Closed: RejectDuplicate</td><td class="r">${fmt(res.fifo.already_closed)}</td><td class="r">${fmt(res.fair.already_closed)}</td></tr>
+      <tr><td>New Workflows</td><td class="r">${fmt(res.fifo.new_workflows)}</td><td class="r">${fmt(res.fair.new_workflows)}</td></tr>
+      <tr><td>Workflows before</td><td class="r">${fmt(res.fifo.workflows_before)}</td><td class="r">${fmt(res.fair.workflows_before)}</td></tr>
+      <tr><td>Workflows after</td><td class="r">${fmt(res.fifo.workflows_after)}</td><td class="r">${fmt(res.fair.workflows_after)}</td></tr>
+    </table>`;
+    h += `<div class="note">${res.checkpoints_deleted} checkpoint and ownership records deleted at ${time(res.reset_at)}. The consumer treats both duplicate cases as accepted and checkpoints.</div>`;
+  }
+  $("redeliver").innerHTML = h;
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/state", { cache: "no-store" });
+    S = await r.json();
+    renderHeader(); renderRun(); renderLanes(); renderStorage(); renderKill(); renderRedeliver();
+  } catch (e) {
+    const st = $("status"); st.textContent = "Can't reach the dashboard backend. Is scripts/up.sh running?"; st.className = "status-line err";
+  }
+}
+poll();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>

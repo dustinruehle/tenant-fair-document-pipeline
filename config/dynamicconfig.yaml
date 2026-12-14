@@ -1,0 +1,17 @@
+# Dynamic config for the demo's Temporal Server 1.31.2.
+
+# Task Queue Fairness: on for the documents-fair Namespace only. The documents-fifo
+# Namespace runs the same Worker code on the same Task Queue name with fairness off (the default).
+matching.enableFairness:
+  - value: true
+    constraints:
+      namespace: "documents-fair"
+
+# Retention deletes are spread over this window after the Retention Period ends.
+# The default is 30 minutes; 1 minute makes the storage scene easier to watch.
+history.retentionTimerJitterDuration:
+  - value: 1m
+
+# Makes a new search attribute usable right away. Local development only.
+system.forceSearchAttributesCacheRefreshOnRead:
+  - value: true

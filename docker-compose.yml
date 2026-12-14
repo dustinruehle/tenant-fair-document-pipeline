@@ -1,0 +1,100 @@
+# Local stack for the tenant-fair document pipeline demo.
+# Every container, network and volume name starts with "tfdp-". Every port binds to 127.0.0.1.
+name: tfdp
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: tfdp-postgres
+    command: ["postgres", "-c", "max_connections=400", "-c", "shared_buffers=512MB"]
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: temporal
+    ports: ["127.0.0.1:56432:5432"]
+    volumes: ["tfdp-pgdata:/var/lib/postgresql/data"]
+    networks: [tfdp-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+
+  schema:
+    image: temporalio/admin-tools:1.31.2
+    container_name: tfdp-schema
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      SQL_PASSWORD: temporal
+    entrypoint: ["/bin/sh", "/scripts/setup-schema.sh"]
+    volumes: ["./config/setup-schema.sh:/scripts/setup-schema.sh:ro"]
+    networks: [tfdp-net]
+
+  temporal:
+    image: temporalio/server:1.31.2
+    container_name: tfdp-temporal
+    depends_on:
+      schema: { condition: service_completed_successfully }
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: temporal
+      POSTGRES_SEEDS: tfdp-postgres
+      NUM_HISTORY_SHARDS: "16"
+      SQL_MAX_CONNS: "50"
+      SQL_MAX_IDLE_CONNS: "50"
+      BIND_ON_IP: 0.0.0.0
+      DYNAMIC_CONFIG_FILE_PATH: /etc/temporal/config/dynamicconfig/tfdp.yaml
+    volumes: ["./config/dynamicconfig.yaml:/etc/temporal/config/dynamicconfig/tfdp.yaml:ro"]
+    ports: ["127.0.0.1:37233:7233"]
+    networks: [tfdp-net]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "7233"]
+      interval: 3s
+      timeout: 3s
+      start_period: 20s
+      retries: 60
+
+  ui:
+    image: temporalio/ui:2.50.1
+    container_name: tfdp-ui
+    depends_on:
+      temporal: { condition: service_healthy }
+    environment:
+      TEMPORAL_ADDRESS: tfdp-temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://127.0.0.1:8470
+    ports: ["127.0.0.1:38233:8080"]
+    networks: [tfdp-net]
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:latest
+    container_name: tfdp-azurite
+    command: ["azurite", "--blobHost", "0.0.0.0", "--queueHost", "0.0.0.0", "--tableHost", "0.0.0.0", "--skipApiVersionCheck", "--loose"]
+    ports:
+      - "127.0.0.1:10000:10000"
+      - "127.0.0.1:10001:10001"
+      - "127.0.0.1:10002:10002"
+    networks: [tfdp-net]
+
+  eventhubs:
+    image: mcr.microsoft.com/azure-messaging/eventhubs-emulator:latest
+    container_name: tfdp-eventhubs
+    depends_on: [azurite]
+    environment:
+      BLOB_SERVER: tfdp-azurite
+      METADATA_SERVER: tfdp-azurite
+      ACCEPT_EULA: "Y"
+    volumes: ["./config/eventhubs-emulator.json:/Eventhubs_Emulator/ConfigFiles/Config.json:ro"]
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:5300:5300"
+    networks: [tfdp-net]
+
+volumes:
+  tfdp-pgdata:
+    name: tfdp-pgdata
+
+networks:
+  tfdp-net:
+    name: tfdp-net
