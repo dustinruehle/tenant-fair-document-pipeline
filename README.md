@@ -146,6 +146,8 @@ Activities inherit the Workflow's fairness key, so you set it once at start.
 
 Each lane is a Namespace, so the same Workflow ID can exist once per lane.
 
+`documents-retention` uses 1 hour so you can watch retention delete rows during the demo, not as a production setting. 1 hour is the minimum [Retention Period](https://docs.temporal.io/temporal-service/temporal-server#retention-period) for a local Namespace on a self-hosted Temporal Service. A global Namespace, which replicates across clusters, needs at least 1 day, and Temporal Cloud allows 1 to 90 days. In production, set the Retention Period by how long you need closed Workflows for debugging.
+
 ## Ports
 
 Everything binds to 127.0.0.1. Containers, the network and the volume are named `tfdp-*`.
